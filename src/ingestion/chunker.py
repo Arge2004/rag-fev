@@ -8,61 +8,97 @@ from src.config import settings
 logger = logging.getLogger(__name__)
 
 
+NOISE_PATTERNS = [
+    "resolución no.",
+    "dirección de gestión",
+    "carrera 8",
+    "código postal",
+    "www.dian.gov.co",
+    "formule su petición",
+    "anexo técnico de la factura electrónica",
+    "versión 1.9",
+    "unidad administrativa especial",
+]
+
+
+def clean_section_header(headings: list[str] | None) -> str | None:
+    if not headings:
+        return None
+    filtered = []
+    for h in headings:
+        h_clean = h.strip()
+        h_lower = h_clean.lower()
+        if any(noise in h_lower for noise in NOISE_PATTERNS):
+            continue
+        if h_clean:
+            filtered.append(h_clean)
+    if not filtered:
+        return None
+    return " > ".join(filtered)
+
+
 def create_chunks_from_pdf(
     processed_pdf: ProcessedPDF,
     document_id: UUID,
 ) -> list[Chunk]:
     chunks: list[Chunk] = []
-    docling_doc = processed_pdf.docling_doc
 
     try:
         from docling.chunking import HybridChunker
         chunker = HybridChunker(max_tokens=settings.chunk_max_tokens)
-        docling_chunks = list(chunker.chunk(docling_doc))
-        logger.info(f"HybridChunker generó {len(docling_chunks)} chunks semánticos")
 
-        for idx, d_chunk in enumerate(docling_chunks):
-            # Extraer metadatos del chunk de Docling
-            content = chunker.serialize(d_chunk) if hasattr(chunker, "serialize") else str(d_chunk.text)
-            meta = getattr(d_chunk, "meta", None)
-            
-            page_numbers = []
-            section_header = None
-            chunk_type = "text"
+        docling_docs = getattr(processed_pdf, "docling_docs", None)
+        if not docling_docs:
+            docling_docs = [processed_pdf.docling_doc] if processed_pdf.docling_doc else []
 
-            if meta:
-                # Extraer páginas si están disponibles
-                if hasattr(meta, "doc_items"):
-                    pages = set()
-                    for item in meta.doc_items:
-                        if hasattr(item, "prov") and item.prov:
-                            for p in item.prov:
-                                if hasattr(p, "page_no"):
-                                    pages.add(p.page_no)
-                    page_numbers = sorted(list(pages))
+        global_idx = 0
 
-                # Extraer encabezados de sección
-                if hasattr(meta, "headings") and meta.headings:
-                    section_header = " > ".join(meta.headings)
+        for batch_doc in docling_docs:
+            if not batch_doc:
+                continue
+            docling_chunks = list(chunker.chunk(batch_doc))
 
-            # Detectar si el contenido contiene una tabla (por sintaxis Markdown | ... |)
-            if "|---" in content or "| ---" in content or content.strip().startswith("|"):
-                chunk_type = "table"
+            for d_chunk in docling_chunks:
+                content = chunker.serialize(d_chunk) if hasattr(chunker, "serialize") else str(d_chunk.text)
+                meta = getattr(d_chunk, "meta", None)
 
-            chunk = Chunk(
-                id=None,
-                document_id=document_id,
-                content=content,
-                chunk_type=chunk_type,
-                page_numbers=page_numbers,
-                section_header=section_header,
-                parent_chunk_id=None,
-                metadata={
-                    "chunk_index": idx,
-                    "filename": processed_pdf.filename,
-                },
-            )
-            chunks.append(chunk)
+                page_numbers = []
+                section_header = None
+                chunk_type = "text"
+
+                if meta:
+                    if hasattr(meta, "doc_items"):
+                        pages = set()
+                        for item in meta.doc_items:
+                            if hasattr(item, "prov") and item.prov:
+                                for p in item.prov:
+                                    if hasattr(p, "page_no"):
+                                        pages.add(p.page_no)
+                        page_numbers = sorted(list(pages))
+
+                    if hasattr(meta, "headings") and meta.headings:
+                        section_header = clean_section_header(meta.headings)
+
+                if "|---" in content or "| ---" in content or content.strip().startswith("|"):
+                    chunk_type = "table"
+
+                chunk = Chunk(
+                    id=None,
+                    document_id=document_id,
+                    content=content,
+                    chunk_type=chunk_type,
+                    page_numbers=page_numbers,
+                    section_header=section_header,
+                    parent_chunk_id=None,
+                    metadata={
+                        "chunk_index": global_idx,
+                        "filename": processed_pdf.filename,
+                    },
+                )
+                chunks.append(chunk)
+                global_idx += 1
+
+        logger.info(f"HybridChunker generó {len(chunks)} chunks semánticos en total")
 
     except Exception as e:
         logger.warning(f"Error usando HybridChunker ({e}), usando fallback por párrafos/tablas")
@@ -74,7 +110,7 @@ def create_chunks_from_pdf(
 def _fallback_chunking(processed_pdf: ProcessedPDF, document_id: UUID) -> list[Chunk]:
     chunks: list[Chunk] = []
     lines = processed_pdf.markdown_content.split("\n")
-    
+
     current_section = None
     current_buffer = []
     in_table = False
@@ -83,7 +119,10 @@ def _fallback_chunking(processed_pdf: ProcessedPDF, document_id: UUID) -> list[C
 
     for line in lines:
         if line.startswith("#"):
-            current_section = line.lstrip("#").strip()
+            h_candidate = line.lstrip("#").strip()
+            cleaned = clean_section_header([h_candidate])
+            if cleaned:
+                current_section = cleaned
             continue
 
         is_table_line = line.strip().startswith("|") or "|---" in line
@@ -127,7 +166,7 @@ def _fallback_chunking(processed_pdf: ProcessedPDF, document_id: UUID) -> list[C
                     chunk_index += 1
                 table_buffer = []
                 in_table = False
-            
+
             current_buffer.append(line)
             if len("\n".join(current_buffer)) >= settings.chunk_max_tokens * 4:  # Aprox ~512 tokens
                 content = "\n".join(current_buffer).strip()

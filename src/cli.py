@@ -101,6 +101,14 @@ def ingest(pdf_path: str):
                 metadata={"source_path": str(path.absolute())},
             )
             doc_id = await Repository.create_document(doc)
+
+            # Limpiar chunks anteriores si el documento ya existía
+            from src.db.connection import get_pool
+            pool = await get_pool()
+            async with pool.acquire() as conn:
+                deleted_count = await conn.execute("DELETE FROM chunks WHERE document_id = $1", doc_id)
+                logger.info(f"Limpieza previa: {deleted_count} chunks anteriores eliminados para {doc_id}")
+
             chunks = create_chunks_from_pdf(processed, doc_id)
             progress.update(task_chunk, completed=100, total=100, description=f"[bold green]✓ {len(chunks)} chunks semánticos generados")
 

@@ -12,8 +12,12 @@ class ProcessedPDF:
     filepath: Path
     total_pages: int
     title: str
-    docling_doc: Any  # DoclingDocument object
+    docling_docs: list[Any]  # Lista de objetos DoclingDocument para todos los lotes
     markdown_content: str
+
+    @property
+    def docling_doc(self) -> Any:
+        return self.docling_docs[0] if self.docling_docs else None
 
 
 def process_pdf(pdf_path: str | Path, progress_callback: Callable[[int, int], None] | None = None) -> ProcessedPDF:
@@ -34,7 +38,7 @@ def process_pdf(pdf_path: str | Path, progress_callback: Callable[[int, int], No
 
     pipeline_options = PdfPipelineOptions()
     pipeline_options.do_ocr = False
-    pipeline_options.do_table_structure = False
+    pipeline_options.do_table_structure = True
 
     converter = DocumentConverter(
         format_options={
@@ -44,15 +48,13 @@ def process_pdf(pdf_path: str | Path, progress_callback: Callable[[int, int], No
 
     batch_size = 25
     combined_markdown = []
-    first_doc = None
+    docling_docs = []
 
     for start in range(1, total_pages + 1, batch_size):
         end = min(start + batch_size - 1, total_pages)
         res = converter.convert(str(path), page_range=(start, end))
         
-        if first_doc is None:
-            first_doc = res.document
-            
+        docling_docs.append(res.document)
         combined_markdown.append(res.document.export_to_markdown())
         
         if progress_callback:
@@ -61,13 +63,13 @@ def process_pdf(pdf_path: str | Path, progress_callback: Callable[[int, int], No
     markdown_content = "\n\n".join(combined_markdown)
     title = path.stem.replace("_", " ").title()
 
-    logger.info(f"PDF procesado exitosamente: {path.name} ({total_pages} páginas)")
+    logger.info(f"PDF procesado exitosamente: {path.name} ({total_pages} páginas, {len(docling_docs)} lotes)")
 
     return ProcessedPDF(
         filename=path.name,
         filepath=path,
         total_pages=total_pages,
         title=title,
-        docling_doc=first_doc,
+        docling_docs=docling_docs,
         markdown_content=markdown_content,
     )
