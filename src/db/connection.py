@@ -10,9 +10,25 @@ async def get_pool() -> asyncpg.Pool:
     global _pool
     if _pool is None:
         async def init_connection(conn: asyncpg.Connection):
-            # Habilitar pgvector automáticamente
+            # Habilitar pgvector automáticamente y registrar el codec usando el esquema real.
             await conn.execute("CREATE EXTENSION IF NOT EXISTS vector;")
-            await register_vector(conn)
+
+            vector_schema = await conn.fetchval(
+                """
+                SELECT n.nspname
+                FROM pg_type t
+                JOIN pg_namespace n ON n.oid = t.typnamespace
+                WHERE t.typname = 'vector'
+                ORDER BY CASE WHEN n.nspname = 'public' THEN 0 ELSE 1 END,
+                         n.nspname
+                LIMIT 1
+                """
+            )
+
+            if vector_schema is None:
+                raise RuntimeError("No se pudo encontrar el tipo vector después de habilitar pgvector.")
+
+            await register_vector(conn, schema=vector_schema)
 
         _pool = await asyncpg.create_pool(
             dsn=settings.database_url,

@@ -1,7 +1,6 @@
 import json
 from uuid import UUID
 from typing import Any
-from pgvector.utils import to_db
 from src.db.connection import get_pool
 from src.db.models import Document, Chunk, SearchResult
 

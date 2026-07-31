@@ -31,7 +31,7 @@ class Settings(BaseSettings):
     mcp_port: int = 8000
 
     # Rutas
-    pdf_directory: Path = Path("data/pdfs")
+    pdf_directory: Path = Path("data-pdfs")
 
     @property
     def database_url(self) -> str:

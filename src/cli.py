@@ -23,6 +23,18 @@ app = typer.Typer(
 console = Console()
 
 
+def _resolve_pdf_path(pdf_path: str) -> Path:
+    path = Path(pdf_path)
+    if path.exists():
+        return path
+
+    alternate_path = Path(pdf_path.replace("data/pdfs", "data-pdfs"))
+    if alternate_path.exists():
+        return alternate_path
+
+    return path
+
+
 @app.command()
 def init_db():
     """Inicializa la base de datos PostgreSQL con la extensión pgvector y el esquema necesario."""
@@ -57,7 +69,7 @@ def ingest(pdf_path: str):
         from src.db.repository import Repository
         from src.db.models import Document
 
-        path = Path(pdf_path)
+        path = _resolve_pdf_path(pdf_path)
         if not path.exists():
             console.print(f"[bold red]Error: El archivo {pdf_path} no existe.[/bold red]")
             raise typer.Exit(1)
@@ -124,7 +136,7 @@ def ingest(pdf_path: str):
 
 @app.command()
 def ingest_all():
-    """Procesa todos los archivos PDF presentes en el directorio data/pdfs/."""
+    """Procesa todos los archivos PDF presentes en el directorio de entrada configurado."""
     pdf_dir = settings.pdf_directory
     if not pdf_dir.exists():
         pdf_dir.mkdir(parents=True, exist_ok=True)
